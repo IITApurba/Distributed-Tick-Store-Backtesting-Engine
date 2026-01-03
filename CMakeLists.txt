@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.20)
+project(tickstore VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+option(TICKSTORE_NATIVE "Tune for the build machine" OFF)
+# AUTO builds a feature when its libraries are installed; ON requires them.
+
+find_package(Threads REQUIRED)
+
+add_library(tickstore_core
+  src/common/status.cpp)
+target_include_directories(tickstore_core PUBLIC include)
+target_link_libraries(tickstore_core PUBLIC Threads::Threads)
+target_compile_options(tickstore_core PRIVATE -Wall -Wextra -Wpedantic)
+if(TICKSTORE_NATIVE)
+  target_compile_options(tickstore_core PUBLIC -march=native)
+endif()
+
