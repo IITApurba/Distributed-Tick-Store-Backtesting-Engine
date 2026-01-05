@@ -15,7 +15,8 @@ option(TICKSTORE_NATIVE "Tune for the build machine" OFF)
 find_package(Threads REQUIRED)
 
 add_library(tickstore_core
-  src/common/status.cpp)
+  src/common/status.cpp
+  src/common/hash.cpp)
 target_include_directories(tickstore_core PUBLIC include)
 target_link_libraries(tickstore_core PUBLIC Threads::Threads)
 target_compile_options(tickstore_core PRIVATE -Wall -Wextra -Wpedantic)
