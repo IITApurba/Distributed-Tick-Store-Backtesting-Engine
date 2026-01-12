@@ -19,7 +19,9 @@ add_library(tickstore_core
   src/common/hash.cpp
   src/common/logging.cpp
   src/common/thread_pool.cpp
-  src/common/args.cpp)
+  src/common/args.cpp
+  src/codec/bitpack.cpp
+  src/codec/bitpack_avx2.cpp)
 target_include_directories(tickstore_core PUBLIC include)
 target_link_libraries(tickstore_core PUBLIC Threads::Threads)
 target_compile_options(tickstore_core PRIVATE -Wall -Wextra -Wpedantic)
