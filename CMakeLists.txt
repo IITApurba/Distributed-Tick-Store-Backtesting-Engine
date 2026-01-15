@@ -23,7 +23,8 @@ add_library(tickstore_core
   src/codec/bitpack.cpp
   src/codec/bitpack_avx2.cpp
   src/codec/column_codec.cpp
-  src/codec/block_codec.cpp)
+  src/codec/block_codec.cpp
+  src/io/file.cpp)
 target_include_directories(tickstore_core PUBLIC include)
 target_link_libraries(tickstore_core PUBLIC Threads::Threads)
 target_compile_options(tickstore_core PRIVATE -Wall -Wextra -Wpedantic)
