@@ -30,7 +30,8 @@ add_library(tickstore_core
   src/storage/format.cpp
   src/storage/segment_writer.cpp
   src/storage/segment_reader.cpp
-  src/storage/catalog.cpp)
+  src/storage/catalog.cpp
+  src/storage/ingest.cpp)
 target_include_directories(tickstore_core PUBLIC include)
 target_link_libraries(tickstore_core PUBLIC Threads::Threads)
 target_compile_options(tickstore_core PRIVATE -Wall -Wextra -Wpedantic)
