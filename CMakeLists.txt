@@ -35,7 +35,8 @@ add_library(tickstore_core
   src/storage/compaction.cpp
   src/query/cursor.cpp
   src/query/asof_join.cpp
-  src/query/aggregate.cpp)
+  src/query/aggregate.cpp
+  src/backtest/portfolio.cpp)
 target_include_directories(tickstore_core PUBLIC include)
 target_link_libraries(tickstore_core PUBLIC Threads::Threads)
 target_compile_options(tickstore_core PRIVATE -Wall -Wextra -Wpedantic)
