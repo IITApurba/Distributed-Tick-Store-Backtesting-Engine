@@ -42,7 +42,8 @@ add_library(tickstore_core
   src/backtest/strategies.cpp
   src/backtest/engine.cpp
   src/backtest/report.cpp
-  src/cluster/task.cpp)
+  src/cluster/task.cpp
+  src/cluster/checkpoint_store.cpp)
 target_include_directories(tickstore_core PUBLIC include)
 target_link_libraries(tickstore_core PUBLIC Threads::Threads)
 target_compile_options(tickstore_core PRIVATE -Wall -Wextra -Wpedantic)
