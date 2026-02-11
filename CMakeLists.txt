@@ -43,6 +43,7 @@ add_library(tickstore_core
   src/backtest/engine.cpp
   src/backtest/report.cpp
   src/cluster/task.cpp
+  src/cluster/coordinator.cpp
   src/cluster/checkpoint_store.cpp)
 target_include_directories(tickstore_core PUBLIC include)
 target_link_libraries(tickstore_core PUBLIC Threads::Threads)
