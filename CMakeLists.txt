@@ -45,7 +45,8 @@ add_library(tickstore_core
   src/cluster/task.cpp
   src/cluster/coordinator.cpp
   src/cluster/worker.cpp
-  src/cluster/checkpoint_store.cpp)
+  src/cluster/checkpoint_store.cpp
+  src/cluster/local_cluster.cpp)
 target_include_directories(tickstore_core PUBLIC include)
 target_link_libraries(tickstore_core PUBLIC Threads::Threads)
 target_compile_options(tickstore_core PRIVATE -Wall -Wextra -Wpedantic)
