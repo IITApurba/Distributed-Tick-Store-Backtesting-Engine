@@ -55,3 +55,7 @@ if(TICKSTORE_NATIVE)
   target_compile_options(tickstore_core PUBLIC -march=native)
 endif()
 
+add_executable(tsctl tools/tsctl.cpp)
+target_link_libraries(tsctl PRIVATE tickstore_core)
+
+install(TARGETS tsctl RUNTIME DESTINATION bin)
