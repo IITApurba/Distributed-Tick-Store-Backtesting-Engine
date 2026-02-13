@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package tickstore.v1;
+
+service Scheduler {
+  rpc Register(RegisterRequest) returns (RegisterReply);
+  rpc RequestWork(WorkRequest) returns (WorkReply);
+  rpc ReportCheckpoint(CheckpointRequest) returns (Ack);
+  rpc ReportResult(ResultRequest) returns (Ack);
+  rpc ReportFailure(FailureRequest) returns (Ack);
+}
+
+message RegisterRequest {
+  string worker_id = 1;
+}
+
+message RegisterReply {
+  // JobSpec in the engine's own binary encoding, shared with checkpoints.
+  bytes job = 1;
+}
+
+message WorkRequest {
+  string worker_id = 1;
+}
+
+message WorkReply {
+  enum State {
+    ASSIGNED = 0;
+    WAIT = 1;
+    FINISHED = 2;
+  }
+  State state = 1;
+  uint64 task_id = 2;
+  string symbol = 3;
+  uint64 estimated_rows = 4;
+  uint64 epoch = 5;
+  bytes checkpoint = 6;
+}
+
+message CheckpointRequest {
+  string worker_id = 1;
+  uint64 task_id = 2;
+  uint64 epoch = 3;
+  bytes checkpoint = 4;
+}
+
+message ResultRequest {
+  string worker_id = 1;
+  uint64 task_id = 2;
+  uint64 epoch = 3;
+  bytes stats = 4;
+}
+
+message FailureRequest {
+  string worker_id = 1;
+  uint64 task_id = 2;
+  uint64 epoch = 3;
+  string error = 4;
+}
+
+// Rejections travel as gRPC status codes.
+message Ack {}
