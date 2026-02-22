@@ -11,6 +11,7 @@ endif()
 
 option(TICKSTORE_NATIVE "Tune for the build machine" OFF)
 # AUTO builds a feature when its libraries are installed; ON requires them.
+set(TICKSTORE_WITH_GRPC AUTO CACHE STRING "gRPC coordinator and worker: AUTO, ON or OFF")
 
 find_package(Threads REQUIRED)
 
@@ -57,5 +58,33 @@ endif()
 
 add_executable(tsctl tools/tsctl.cpp)
 target_link_libraries(tsctl PRIVATE tickstore_core)
+
+set(USE_GRPC ${TICKSTORE_WITH_GRPC})
+if(TICKSTORE_WITH_GRPC STREQUAL "AUTO")
+  find_package(Protobuf QUIET)
+  find_package(gRPC CONFIG QUIET)
+  set(USE_GRPC OFF)
+  if(Protobuf_FOUND AND gRPC_FOUND)
+    set(USE_GRPC ON)
+  endif()
+endif()
+message(STATUS "tickstore: gRPC ${USE_GRPC}")
+if(USE_GRPC)
+  find_package(Protobuf REQUIRED)
+  find_package(gRPC CONFIG REQUIRED)
+  set(GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/gen)
+  file(MAKE_DIRECTORY ${GEN_DIR})
+  add_library(tickstore_proto proto/scheduler.proto)
+  target_link_libraries(tickstore_proto PUBLIC protobuf::libprotobuf gRPC::grpc++)
+  target_include_directories(tickstore_proto PUBLIC ${GEN_DIR})
+  protobuf_generate(TARGET tickstore_proto LANGUAGE cpp
+    IMPORT_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/proto PROTOC_OUT_DIR ${GEN_DIR})
+  protobuf_generate(TARGET tickstore_proto LANGUAGE grpc GENERATE_EXTENSIONS .grpc.pb.h .grpc.pb.cc
+    PLUGIN "protoc-gen-grpc=$<TARGET_FILE:gRPC::grpc_cpp_plugin>"
+    IMPORT_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/proto PROTOC_OUT_DIR ${GEN_DIR})
+
+  add_executable(tsnode src/rpc/node_main.cpp src/rpc/grpc_server.cpp src/rpc/grpc_client.cpp)
+  target_link_libraries(tsnode PRIVATE tickstore_core tickstore_proto)
+endif()
 
 install(TARGETS tsctl RUNTIME DESTINATION bin)
