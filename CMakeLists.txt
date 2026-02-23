@@ -12,6 +12,7 @@ endif()
 option(TICKSTORE_NATIVE "Tune for the build machine" OFF)
 # AUTO builds a feature when its libraries are installed; ON requires them.
 set(TICKSTORE_WITH_GRPC AUTO CACHE STRING "gRPC coordinator and worker: AUTO, ON or OFF")
+set(TICKSTORE_WITH_ARROW AUTO CACHE STRING "Apache Arrow IPC import/export: AUTO, ON or OFF")
 
 find_package(Threads REQUIRED)
 
@@ -54,6 +55,19 @@ target_link_libraries(tickstore_core PUBLIC Threads::Threads)
 target_compile_options(tickstore_core PRIVATE -Wall -Wextra -Wpedantic)
 if(TICKSTORE_NATIVE)
   target_compile_options(tickstore_core PUBLIC -march=native)
+endif()
+
+set(USE_ARROW ${TICKSTORE_WITH_ARROW})
+if(TICKSTORE_WITH_ARROW STREQUAL "AUTO")
+  find_package(Arrow QUIET)
+  set(USE_ARROW ${Arrow_FOUND})
+endif()
+message(STATUS "tickstore: Arrow ${USE_ARROW}")
+if(USE_ARROW)
+  find_package(Arrow REQUIRED)
+  target_sources(tickstore_core PRIVATE src/arrow/arrow_io.cpp)
+  target_link_libraries(tickstore_core PUBLIC Arrow::arrow_shared)
+  target_compile_definitions(tickstore_core PUBLIC TICKSTORE_WITH_ARROW)
 endif()
 
 add_executable(tsctl tools/tsctl.cpp)
