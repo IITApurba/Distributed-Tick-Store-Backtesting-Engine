@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tickstore
+---
+# Dataset shared by every pod. The storage class must support ReadWriteMany access.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tick-data
+  namespace: tickstore
+spec:
+  accessModes: ["ReadWriteMany"]
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: checkpoints
+  namespace: tickstore
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
