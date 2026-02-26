@@ -1,0 +1,36 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: workers
+  namespace: tickstore
+spec:
+  parallelism: 8
+  completions: 8
+  backoffLimit: 16
+  template:
+    metadata:
+      labels:
+        app: tickstore-worker
+    spec:
+      restartPolicy: OnFailure
+      # Docker and containerd default seccomp profiles may block io_uring; the
+      # engine then falls back to pread.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: tickstore-worker}
+      containers:
+        - name: worker
+          image: tickstore:latest
+          imagePullPolicy: IfNotPresent
+          args: ["worker", "--data", "/data", "--coordinator", "coordinator:50051"]
+          resources:
+            requests: {cpu: "1", memory: "1Gi"}
+            limits: {memory: "2Gi"}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: tick-data}
