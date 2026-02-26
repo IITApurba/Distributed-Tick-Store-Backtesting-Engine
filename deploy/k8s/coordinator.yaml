@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: coordinator
+  namespace: tickstore
+spec:
+  selector:
+    app: tickstore-coordinator
+  ports:
+    - port: 50051
+      targetPort: 50051
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: coordinator
+  namespace: tickstore
+spec:
+  backoffLimit: 4
+  template:
+    metadata:
+      labels:
+        app: tickstore-coordinator
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: coordinator
+          image: tickstore:latest
+          imagePullPolicy: IfNotPresent
+          args: ["coordinator", "--data", "/data", "--strategy", "momentum",
+                 "--checkpoint-dir", "/checkpoints"]
+          ports:
+            - containerPort: 50051
+          resources:
+            requests: {cpu: "500m", memory: "512Mi"}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: checkpoints, mountPath: /checkpoints}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: tick-data}
+        - name: checkpoints
+          persistentVolumeClaim: {claimName: checkpoints}
