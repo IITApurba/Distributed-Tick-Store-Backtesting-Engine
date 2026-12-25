@@ -1,214 +1,71 @@
 # Distributed Tick Store & Backtesting Engine
 
-A columnar store and replay engine for market data, written in C++20. It encodes ticks with
-delta coding and SIMD bit-unpacking, reads them with batched `io_uring`, and runs
-deterministic backtests across many workers with work stealing and checkpointing.
+A C++20 system that stores market tick data in a compact columnar format and replays it
+through trading strategies, on one machine or across a cluster of workers.
 
-> **Status:** the code has not been tested or benchmarked. See [Design targets](#design-targets).
+## How it works
 
-## Quick start
+```mermaid
+flowchart LR
+    SRC[CSV / synthetic feed] --> ING[Ingest]
+    ING --> SEG[(Segment files)]
+    SEG --> READ[Read path]
+    READ --> Q[Queries]
+    READ --> BT[Backtest engine]
+    COORD[Coordinator] -- tasks --> W[Workers]
+    W -- checkpoints and results --> COORD
+    W --> BT
+```
 
-Needs CMake 3.20+ and a C++20 compiler. The core has no third-party dependencies; gRPC and Arrow are used when installed.
+### Storage
+
+Ticks are written into immutable segment files. Each segment is divided into blocks that hold
+a single symbol, with timestamps, prices, quantities and flags kept as separate columns. An
+index at the end of the file records where every block sits and which time range it covers,
+so a query reads only what it needs. A catalog tracks the live segments, and compaction
+merges small ones.
+
+### Compression
+
+Columns are delta encoded where that helps, then bit packed in small groups. The layout is
+designed for SIMD decoding, with NEON, SSE2 and AVX2 paths and a portable scalar fallback.
+Checksums and content hashes protect the data.
+
+### Read path
+
+A cursor selects the relevant blocks, requests them in batches through `io_uring` (or `pread`),
+verifies and decodes them, and returns one time-ordered stream per symbol. As-of joins and
+bar aggregation are built on this stream, and data can be handed to other tools through
+Apache Arrow.
+
+### Backtesting
+
+The engine feeds events to a strategy one at a time. It simulates order latency and queue
+position, applies risk limits and keeps track of the portfolio. Momentum, mean reversion,
+imbalance and market making strategies are included, and new ones plug into the same
+interface. Runs are deterministic: the same data and settings produce the same result.
+
+### Distributed execution
+
+A coordinator splits a job into one task per symbol, and workers pull tasks over gRPC.
+Idle workers take over queued work from busy ones. Workers save checkpoints as they go, so if
+one fails, another resumes its task from the last checkpoint. The cluster can be deployed
+with the included Docker and Kubernetes files.
+
+## Getting started
+
+Requires CMake 3.20+ and a C++20 compiler. gRPC and Arrow are optional.
 
 ```sh
 ./scripts/quickstart.sh
 ```
 
-or step by step:
+## Project layout
 
-```sh
-cmake -S . -B build && cmake --build build -j
-./build/tsctl generate --data data/demo --symbols AAPL,MSFT --events 500000
-./build/tsctl import   --data data/sample --csv configs/sample_ticks.csv
-./build/tsctl scan     --data data/demo --symbol AAPL
-./build/tsctl bars     --data data/demo --symbol AAPL --width-ns 1000000000
-./build/tsctl asof     --data data/demo --symbol AAPL --limit 10
-./build/tsctl backtest --data data/demo --strategy maker --param edge=100,size=100
-./build/tsctl verify   --data data/demo
-```
-
-The gRPC cluster is built automatically when gRPC and Protobuf are installed (pass
-`-DTICKSTORE_WITH_GRPC=ON` to make their absence an error):
-
-```sh
-cmake -S . -B build -DTICKSTORE_WITH_GRPC=ON && cmake --build build -j
-./build/tsnode coordinator --data data/demo --strategy momentum
-./build/tsnode worker      --data data/demo --coordinator localhost:50051
-```
-
-## Repository layout
-
-```
-include/tickstore/   public headers, one folder per module
-src/
-  common/            status, hashing, logging, thread pool, CLI args
-  codec/             bit packing, column and block codecs
-  io/                files, pread and io_uring backends
-  storage/           segment format, catalog, ingest, compaction
-  query/             cursor, as-of join, bars
-  backtest/          execution simulator, portfolio, risk, strategies, engine
-  cluster/           coordinator, worker, checkpoints, in-process cluster
-  arrow/             Arrow C Data Interface export
-  rpc/               gRPC server, client and node binary
-proto/               scheduler service definition
-tools/               tsctl
-deploy/              Dockerfile and Kubernetes manifests
-configs/, scripts/   sample data and helper scripts
-```
-
-## High-level design
-
-```mermaid
-flowchart LR
-    CSV[CSV / synthetic feed] --> ING[Ingest]
-    ING --> SEG[(Immutable segments + MANIFEST)]
-    SEG --> IO[io_uring / pread]
-    IO --> DEC[SIMD block decode]
-    DEC --> CUR[Symbol cursor]
-    CUR --> Q[As-of join, bars, Arrow export]
-    CUR --> BT[Backtest engine]
-    COORD[Coordinator] -- lease task --> W[Workers 1..N]
-    W -- checkpoint / result --> COORD
-    W --> BT
-    COORD --> CK[(Checkpoints)]
-    COORD --> REP[Report + result hash]
-```
-
-| Concern | Decision | Reason |
-|---|---|---|
-| Unit of parallelism | One symbol per task | Strategies hold per-symbol state, so tasks share nothing |
-| Data placement | Shared read-only volume | Segments are immutable, so no invalidation is needed |
-| Scheduling | Workers pull; coordinator keeps per-worker queues | Slow or lost workers do not stall the job |
-| Failure handling | Leases with fencing epochs, resume from checkpoint | A stale worker cannot overwrite a newer owner |
-| Reproducibility | Integer money, ordered merges, content hashes | Same data and config give the same result hash |
-
-## Low-level design
-
-### Segment file
-
-```
-+--------+---------------------------+---------------------------+----------------------+
-| header | block 0 ... block N-1     | footer                    | trailer              |
-| magic, | columns: ts, price, qty,  | symbol dictionary, block  | footer offset, size, |
-| version| flags                     | index, SHA-256            | CRC32C, magic        |
-+--------+---------------------------+---------------------------+----------------------+
-```
-
-- A block holds up to 8192 rows (default 4096) of **one** symbol, so the symbol costs no
-  per-row bytes.
-- The block index stores offset, length, rows, CRC32C and min/max timestamp, which lets a
-  query skip blocks without reading them.
-- Files are written to a temporary name, synced and renamed. The segment name comes from its
-  content hash.
-
-### Column encoding
-
-1. Transform: none, delta or delta-of-delta. The smallest result wins.
-2. Zigzag, so small negative residuals stay small.
-3. Per 128-value group: subtract the minimum, then pack at the group's bit width.
-
-Packing is *vertical*: value `i` sits in lane `i % 4`, so one 128-bit shift and mask decodes
-four values. Unpack kernels for widths 0-32 are generated by templates over NEON, SSE2 or a
-scalar fallback. On x86-64 with AVX2, chosen at run time, the same layout is decoded eight values
-at a time. Residuals wider than 32 bits are split into low and high streams. Prefix
-sums that undo the deltas are scalar.
-
-### Read path
-
-`SymbolCursor` picks blocks from each segment's index, submits them as one batch
-(`prefetch_blocks`, default 16), checks CRCs, decodes the requested columns and merges
-segments by timestamp. Ties go to the earlier segment. Reads are aligned to 4 KiB so the
-same path works with `O_DIRECT`, which `asof`, `backtest` and `tsnode` use by default
-(`--buffered` turns it off). The `io_uring` backend uses the kernel ABI
-directly, without liburing.
-
-### As-of join
-
-Both inputs are time ordered, so the join is a single merge pass: advance the right side
-while its timestamp is eligible, and emit each left row with the last value seen. A
-galloping variant (`asof_indices`) handles in-memory arrays. Optional tolerance and strict
-inequality are supported. `asof` prints the dataset hash and a SHA-256 of every joined row, so
-two runs can be compared.
-
-### Backtest engine
-
-Per event: update the top of book, match earlier orders, apply fills to the portfolio, then
-call the strategy. Orders become active after the configured latency, which prevents acting
-on the event that produced them when latency is positive. Resting limit orders track the
-quantity ahead of them in the queue. Risk limits clamp each order before it is sent.
-
-Built-in strategies: `momentum`, `meanrev`, `imbalance`, `maker`. To add one, implement
-`Strategy` (including `save` and `load`) and register it in `make_strategy`.
-
-Model limits: top of book only, no market impact, and displayed size is not depleted by our
-own fills.
-
-### Scheduler
-
-```mermaid
-sequenceDiagram
-    participant W as Worker
-    participant C as Coordinator
-    W->>C: Register
-    C-->>W: JobSpec (config, dataset hash)
-    loop until FINISHED
-        W->>C: RequestWork
-        C-->>W: task, epoch, checkpoint
-        W->>C: ReportCheckpoint (renews lease)
-        W->>C: ReportResult
-    end
-```
-
-```
-PENDING --assign--> RUNNING --result--> DONE
-   ^                   |
-   +--lease expired / failure (attempts < max)--+--> FAILED (attempts == max)
-```
-
-A worker takes from its own queue, then from the shared backlog (largest tasks first), then
-steals from the back of the longest queue. A checkpoint holds the event offset, top of book,
-open orders, portfolio and strategy state. Choose `checkpoint_every` so that checkpoints
-arrive well inside the 15 s lease.
-
-The coordinator is a single process. With a checkpoint directory it recovers finished tasks
-and checkpoints after a restart.
-
-## Kubernetes
-
-```sh
-docker build -f deploy/docker/Dockerfile -t tickstore:latest .
-kubectl apply -f deploy/k8s/storage.yaml
-# Load a dataset into the tick-data volume, then:
-kubectl apply -f deploy/k8s/coordinator.yaml -f deploy/k8s/workers.yaml
-kubectl -n tickstore logs job/coordinator
-```
-
-The gRPC channel is unauthenticated, so keep it inside the cluster network.
-
-## Arrow interop
-
-`ts::arrow::export_batch` fills `ArrowSchema` and `ArrowArray` structs from the Arrow C Data
-Interface. pyarrow, Polars and DuckDB can import them without this project linking against
-Arrow.
-
-When Apache Arrow C++ is installed, the build also adds commands that move data through Arrow
-IPC files:
-
-```sh
-./build/tsctl export-arrow --data data/demo --symbol AAPL --out aapl.arrow
-./build/tsctl import-arrow --data data/copy --file aapl.arrow
-```
-
-## Design targets
-
-These are goals the design aims for. **None has been measured.**
-
-| Metric | Target |
+| Path | Contents |
 |---|---|
-| Storage | about 8 bytes per event (compare against gzip on the same input) |
-| Decode throughput | 10 GB/s per core |
-| Replay | 11B events in 5 minutes on 8 workers, 80% scaling efficiency |
-| As-of join | 5x faster than ClickHouse on the same query and hardware |
-
-The synthetic generator produces a simple random walk, so compression ratios from it do not
-represent real market data.
+| `include/tickstore/`, `src/` | Core library: codec, I/O, storage, query, backtest, cluster |
+| `src/rpc/`, `proto/` | gRPC server, client and service definition |
+| `tools/` | The `tsctl` command line tool |
+| `deploy/` | Dockerfile and Kubernetes manifests |
+| `configs/`, `scripts/` | Sample data and helper scripts |
